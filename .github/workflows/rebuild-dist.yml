@@ -1,0 +1,124 @@
+# Dependabot updates packages that end up in `dist/`, but does not rebuild it.
+# This workflow rebuilds `dist/` on Dependabot pull requests and pushes the
+# result to the pull request branch.
+#
+# Pushes made with `GITHUB_TOKEN` do not start regular CI runs, so the commit is
+# pushed with a GitHub App token instead. The app needs read and write access to
+# repository contents, and its credentials must be stored as Dependabot secrets
+# (not Actions secrets):
+#
+# - `DIST_APP_CLIENT_ID`
+# - `DIST_APP_PRIVATE_KEY`
+#
+# Building runs code from the updated dependencies, so it happens in a separate
+# job that has no access to these credentials.
+name: Rebuild dist/ for Dependabot
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - package.json
+      - package-lock.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rebuild-dist-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build dist/
+    runs-on: ubuntu-latest
+    # Checking the actor also skips the run triggered by our own push
+    if: github.actor == 'dependabot[bot]'
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+
+    steps:
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        id: setup-node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Install Dependencies
+        id: install
+        run: npm ci --ignore-scripts
+
+      - name: Build dist/ Directory
+        id: build
+        run: npm run bundle
+
+      - name: Compare Directories
+        id: diff
+        run: |
+          if [ -n "$(git status --porcelain dist/)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Artifact
+        id: upload
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  push:
+    name: Push dist/
+    runs-on: ubuntu-latest
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+
+    steps:
+      - name: Create App Token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.DIST_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DIST_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Remove Outdated dist/ Directory
+        id: clean
+        run: rm -rf dist
+
+      - name: Download Artifact
+        id: download
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      # `[dependabot skip]` allows Dependabot to still rebase the pull request.
+      # The push is rejected if the branch has moved in the meantime.
+      - name: Commit and Push
+        id: push
+        env:
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+          git add dist
+          git commit -m "Rebuild dist with updated dependencies [dependabot skip]"
+          git push origin "HEAD:refs/heads/${HEAD_REF}"
