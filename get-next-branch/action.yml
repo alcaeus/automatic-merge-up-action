@@ -33,5 +33,5 @@ outputs:
     description: 'The name of the branch to merge up to'
 
 runs:
-  using: node20
+  using: node24
   main: ../dist/get-next-branch/index.js
