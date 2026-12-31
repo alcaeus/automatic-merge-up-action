@@ -84,6 +84,28 @@ merged, the action will repeat the process until no matching branch has been
 found. It can thus be used to efficiently merge changes up through several
 releases, ensuring branch protection rules and CI requirements are met.
 
+### Existing pull requests
+
+There is only one merge-up pull request for each pair of branches. If one is
+already open when new commits are pushed, the action updates it:
+
+- If its temporary branch has no other commits, the branch is fast-forwarded.
+- Otherwise, for example after resolving conflicts, the new commits are merged
+  into the temporary branch, so the work on it is kept.
+- If that merge has conflicts, the action opens a new pull request and closes
+  the old one. The old temporary branch is kept.
+
+Updating a pull request replaces its description, including manual edits. With
+`enableAutoMerge`, auto-merge is enabled again if it was turned off.
+
+Two runs for the same branch must not overlap, or both may open a pull request.
+Use a `concurrency` group as shown in the sample workflow:
+
+```yml
+concurrency:
+  group: merge-up-${{ github.ref }}
+```
+
 ### Dev branches
 
 In addition to the `branchNamePattern` you can also specify a

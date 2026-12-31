@@ -17,6 +17,10 @@ permissions:
 env:
   GH_TOKEN: ${{ github.token }}
 
+# Don't let two runs for the same branch open two pull requests
+concurrency:
+  group: merge-up-${{ github.ref }}
+
 jobs:
   merge-up:
     name: Create merge up pull request

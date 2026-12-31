@@ -49,9 +49,9 @@ inputs:
 
 outputs:
   branchName:
-    description: 'The name of the generated branch'
+    description: 'The name of the temporary branch of the pull request'
   pullRequestUrl:
-    description: 'URL of the generated pull request'
+    description: 'URL of the created or updated pull request'
 
 runs:
   using: node24
