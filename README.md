@@ -60,7 +60,7 @@ such as `@1.1.0`.
 ### Requirements
 
 - Check out the repository with `fetch-depth: 0`, and keep the pushed commit
-  checked out: the pull request's branch is created from it.
+  checked out: the pull request's branch is created or updated from it.
 - Set the `GH_TOKEN` environment variable. See [Tokens](#tokens).
 
 ### Branch selection
@@ -86,17 +86,31 @@ releases, ensuring branch protection rules and CI requirements are met.
 
 ### Existing pull requests
 
-There is only one merge-up pull request for each pair of branches. If one is
-already open when new commits are pushed, the action updates it:
+The action keeps one merge-up pull request open for each pair of branches. When
+new commits are pushed and a pull request is already open, the action updates it
+instead of creating another one:
 
-- If its temporary branch has no other commits, the branch is fast-forwarded.
-- Otherwise, for example after resolving conflicts, the new commits are merged
-  into the temporary branch, so the work on it is kept.
-- If that merge has conflicts, the action opens a new pull request and closes
-  the old one. The old temporary branch is kept.
+| Temporary branch of the open pull request   | What the action does                                   |
+| ------------------------------------------- | ------------------------------------------------------ |
+| Has no other commits                        | Fast-forwards the branch                               |
+| Has other commits, such as a resolution     | Merges the new commits into it, keeping the work on it |
+| Has other commits, and that merge conflicts | Opens a new pull request, then closes the old one      |
 
-Updating a pull request replaces its description, including manual edits. With
-`enableAutoMerge`, auto-merge is enabled again if it was turned off.
+When a pull request is updated:
+
+- Its description is replaced, including manual edits.
+- Its title and labels are left as they are.
+- With `assignApprover`, a review is also requested from the latest approver.
+- With `enableAutoMerge`, auto-merge is enabled again if it was turned off.
+
+When a pull request is replaced, the old one receives a comment linking to the
+new one. Its temporary branch is kept, so you can take over any work from it,
+such as by cherry-picking your commits onto the new branch.
+
+The action recognizes its pull requests by the target branch and the name of the
+temporary branch, `merge-<source>-into-<target>-<timestamp>`. Pull requests from
+forks are ignored. If several match, only the newest is updated. Once a pull
+request is merged or closed, the next push creates a new one.
 
 Two runs for the same branch must not overlap, or both may open a pull request.
 Use a `concurrency` group as shown in the sample workflow:
@@ -144,8 +158,8 @@ approve pull requests" also has to be enabled.
 The default token has two limitations, which come from how GitHub treats
 [events triggered by `GITHUB_TOKEN`](https://docs.github.com/en/actions/concepts/security/github_token):
 
-- Workflows for the created pull request only run after somebody with write
-  access approves them.
+- Workflows for the pull request, both when it is created and when it is
+  updated, only run after somebody with write access approves them.
 - A merge performed by auto-merge that was enabled with this token does not
   start `push` workflows, so the next merge-up is not triggered.
 
@@ -160,6 +174,10 @@ request. For example, when merging `v1.3` into `v1.4`, the action will create a
 branch named `merge-v1.3-into-v1.4-<timestamp>`. If there are conflicts in this
 merge, you can resolve these conflicts in this branch. There are two approaches
 for this.
+
+The action also adds commits to this branch when the source branch receives new
+ones (see [Existing pull requests](#existing-pull-requests)). Pull before you
+start, and again if your push is rejected.
 
 ### Merge Base Branch
 
@@ -183,7 +201,9 @@ git merge --no-ff v1.3
 ```
 
 After resolving conflicts, conclude the merge and push commits. This will
-require force-pushing since the commit history of the branches will diverge.
+require force-pushing since the commit history of the branches will diverge. Use
+`git push --force-with-lease`, so that you don't overwrite commits the action
+added in the meantime.
 
 ### Ignoring changes
 
@@ -195,7 +215,8 @@ git reset --hard v1.4
 git merge --strategy=ours v1.3
 ```
 
-This also requires force-pushing.
+This also requires force-pushing. Later commits from `v1.3` are merged on top,
+so the changes you ignored stay ignored.
 
 Enable "Automatically delete head branches" in the repository settings if you
 want the intermediate branches to be removed once they are merged.
@@ -283,10 +304,10 @@ request.
 
 ## Outputs
 
-- `pullRequestUrl`: URL of the created pull request.
-- `branchName`: name of the temporary branch created for the pull request.
+- `pullRequestUrl`: URL of the created or updated pull request.
+- `branchName`: name of the temporary branch of that pull request.
 
-Neither output is set if no pull request was created.
+Neither output is set if no pull request was created or updated.
 
 ## Determine next branch
 
