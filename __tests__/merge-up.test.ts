@@ -5,8 +5,7 @@ import * as main from '../src/main'
 const existing = {
   id: 1,
   url: 'https://github.com/o/r/pull/1',
-  branchName: 'merge-1.0-into-1.1-100',
-  autoMergeEnabled: false
+  branchName: 'merge-1.0-into-1.1-100'
 }
 const created = { id: 2, url: 'https://github.com/o/r/pull/2' }
 
@@ -48,6 +47,7 @@ describe('createMergeUpPullRequest', () => {
     jest.spyOn(git, 'pushBranch').mockResolvedValue()
     jest.spyOn(git, 'createPullRequest').mockResolvedValue(created)
     jest.spyOn(git, 'enableAutoMerge').mockResolvedValue()
+    jest.spyOn(git, 'hasConflicts').mockResolvedValue(false)
   })
 
   it('creates a pull request if none is open', async () => {
@@ -77,7 +77,9 @@ describe('createMergeUpPullRequest', () => {
       '1.1',
       undefined
     )
-    expect(git.enableAutoMerge).toHaveBeenCalledWith(1, '1.0', '1.1')
+    expect(git.enableAutoMerge).not.toHaveBeenCalled()
+    expect(git.hasConflicts).toHaveBeenCalledWith('1.1', existing.branchName)
+    expect(core.setOutput).toHaveBeenCalledWith('hasConflicts', false)
     expect(git.createBranch).not.toHaveBeenCalled()
     expect(git.createPullRequest).not.toHaveBeenCalled()
     expect(core.setOutput).toHaveBeenCalledWith('pullRequestUrl', existing.url)
@@ -88,18 +90,8 @@ describe('createMergeUpPullRequest', () => {
     expect(core.setFailed).not.toHaveBeenCalled()
   })
 
-  it('does not enable auto-merge a second time', async () => {
-    autoMerge = true
-    jest
-      .mocked(git.findMergeUpPullRequest)
-      .mockResolvedValue({ ...existing, autoMergeEnabled: true })
-
-    await main.createMergeUpPullRequest()
-
-    expect(git.enableAutoMerge).not.toHaveBeenCalled()
-  })
-
   it('replaces the pull request on merge conflicts', async () => {
+    autoMerge = true
     jest.mocked(git.updateBranch).mockResolvedValue(false)
 
     await main.createMergeUpPullRequest()
@@ -110,6 +102,7 @@ describe('createMergeUpPullRequest', () => {
       expect.stringContaining(created.url)
     )
     expect(git.updatePullRequest).not.toHaveBeenCalled()
+    expect(git.enableAutoMerge).toHaveBeenCalledWith(2, '1.0', '1.1')
   })
 
   it('creates a pull request if the old one was closed meanwhile', async () => {

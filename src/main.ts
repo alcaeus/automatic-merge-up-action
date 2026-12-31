@@ -66,7 +66,6 @@ export async function createMergeUpPullRequest(): Promise<void> {
 
     let pullRequest: git.PullRequestResult
     let branchName: string
-    let autoMergeEnabled = false
     let replaced: git.OpenPullRequest | undefined
     let updated = false
 
@@ -100,13 +99,23 @@ export async function createMergeUpPullRequest(): Promise<void> {
       )
       pullRequest = existing
       branchName = existing.branchName
-      autoMergeEnabled = existing.autoMergeEnabled
     } else {
       const result = await openPullRequest(inputs, nextBranchName, reviewer)
       if (!result) {
         return
       }
       ;({ pullRequest, branchName } = result)
+    }
+
+    // After creating a branch it is checked out. An updated branch may have a
+    // merge commit that only exists on the remote
+    const hasConflicts = await core.group('Check for conflicts', async () =>
+      git.hasConflicts(nextBranchName, updated ? branchName : undefined)
+    )
+    if (hasConflicts === undefined) {
+      core.warning(
+        `Could not determine whether "${currentBranch}" conflicts with "${nextBranchName}"`
+      )
     }
 
     // Close the old pull request only once its replacement exists
@@ -122,8 +131,9 @@ export async function createMergeUpPullRequest(): Promise<void> {
       )
     }
 
-    // Enable auto-merge if requested
-    if (inputs.enableAutoMerge && !autoMergeEnabled) {
+    // An updated pull request may have had auto-merge disabled on purpose, for
+    // example to review a conflict resolution
+    if (inputs.enableAutoMerge && !updated) {
       await core.group('Enable auto-merge', async () =>
         git.enableAutoMerge(pullRequest.id, currentBranch, nextBranchName)
       )
@@ -131,6 +141,10 @@ export async function createMergeUpPullRequest(): Promise<void> {
 
     core.setOutput('pullRequestUrl', pullRequest.url)
     core.setOutput('branchName', branchName)
+    core.setOutput('targetBranch', nextBranchName)
+    if (hasConflicts !== undefined) {
+      core.setOutput('hasConflicts', hasConflicts)
+    }
 
     // Set summary
     core.summary
@@ -139,6 +153,12 @@ export async function createMergeUpPullRequest(): Promise<void> {
       )
       .addLink(`#${pullRequest.id}`, pullRequest.url)
       .addEOL()
+    if (hasConflicts) {
+      core.summary.addRaw(
+        ':warning: The pull request has merge conflicts.',
+        true
+      )
+    }
   } catch (error) {
     // Fail the workflow run if an error occurs
     if (error instanceof Error) {

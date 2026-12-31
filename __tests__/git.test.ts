@@ -22,7 +22,6 @@ function pullRequest(
     url: `https://github.com/o/r/pull/${number}`,
     headRefName,
     isCrossRepository: false,
-    autoMergeRequest: null,
     ...overrides
   }
 }
@@ -38,9 +37,7 @@ describe('git', () => {
         output(
           JSON.stringify([
             pullRequest(1, 'merge-1.0-into-1.1-100'),
-            pullRequest(2, 'merge-1.0-into-1.1-300', {
-              autoMergeRequest: {}
-            }),
+            pullRequest(2, 'merge-1.0-into-1.1-300'),
             pullRequest(3, 'merge-1.0-into-1.1-200')
           ])
         )
@@ -49,8 +46,7 @@ describe('git', () => {
       await expect(git.findMergeUpPullRequest('1.0', '1.1')).resolves.toEqual({
         id: 2,
         url: 'https://github.com/o/r/pull/2',
-        branchName: 'merge-1.0-into-1.1-300',
-        autoMergeEnabled: true
+        branchName: 'merge-1.0-into-1.1-300'
       })
       expect(getExecOutput).toHaveBeenCalledWith(
         'gh',
@@ -130,6 +126,63 @@ describe('git', () => {
         .mockResolvedValueOnce(output('', 1, 'gh: Forbidden (HTTP 403)'))
 
       await expect(git.updateBranch('temp', 'msg')).rejects.toThrow('HTTP 403')
+    })
+  })
+
+  describe('hasConflicts', () => {
+    it.each([
+      { exitCode: 0, stdout: 'tree\n', expected: false },
+      { exitCode: 1, stdout: 'tree\n', expected: true },
+      { exitCode: 1, stdout: '', expected: undefined },
+      { exitCode: 128, stdout: '', expected: undefined }
+    ])(
+      'returns $expected for exit code $exitCode and output "$stdout"',
+      async ({ exitCode, stdout, expected }) => {
+        getExecOutput.mockResolvedValue(output(stdout, exitCode))
+
+        await expect(git.hasConflicts('v1.4')).resolves.toBe(expected)
+      }
+    )
+  })
+
+  describe('hasConflicts on a remote branch', () => {
+    it('checks the fetched branch', async () => {
+      getExecOutput.mockResolvedValue(output(''))
+
+      await expect(git.hasConflicts('v1.4', 'temp')).resolves.toBe(false)
+      expect(getExecOutput).toHaveBeenLastCalledWith(
+        'git',
+        ['merge-tree', '--write-tree', 'origin/v1.4', 'FETCH_HEAD'],
+        { ignoreReturnCode: true }
+      )
+    })
+
+    it('returns undefined if the branch cannot be fetched', async () => {
+      getExecOutput.mockResolvedValue(output('', 128))
+
+      await expect(git.hasConflicts('v1.4', 'temp')).resolves.toBeUndefined()
+      expect(getExecOutput).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('createPullRequest', () => {
+    it('describes how an AI agent resolves conflicts', async () => {
+      getExecOutput.mockImplementation(async command =>
+        command === 'gh'
+          ? output('https://github.com/owner/repo/pull/42\n')
+          : output('')
+      )
+
+      await git.createPullRequest('v1.3', 'v1.4')
+
+      const options = getExecOutput.mock.calls.find(
+        ([command]) => command === 'gh'
+      )?.[2]
+      const body = options?.input?.toString()
+
+      expect(body).toContain('Instructions for AI agents')
+      expect(body).toContain('`git merge --no-ff origin/v1.4`')
+      expect(body).toContain('"ours" is v1.3 and "theirs" is v1.4')
     })
   })
 })

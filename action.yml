@@ -52,6 +52,12 @@ outputs:
     description: 'The name of the temporary branch of the pull request'
   pullRequestUrl:
     description: 'URL of the created or updated pull request'
+  targetBranch:
+    description: 'The branch that the pull request merges into'
+  hasConflicts:
+    description:
+      'true if the pull request had merge conflicts when it was created or last
+      updated, false otherwise'
 
 runs:
   using: node24

@@ -21,6 +21,10 @@ The rest of the source:
 - `src/inputs.ts`: reads and parses action inputs.
 - `src/regex.ts`: turns a branch name pattern into a `RegExp`.
 
+`examples/` holds workflows for users to copy. `merge-up.yml` is the basic
+setup, and `merge-up-with-conflict-resolution.yml` is a variant of it that
+starts `resolve-conflicts.yml`, so keep the two in sync.
+
 ## Commands
 
 Use the Node.js version in `.node-version` for development. The actions
@@ -65,6 +69,8 @@ change merged into `main` reaches them immediately.
 - **One open pull request per branch pair.** It is found by the name of its
   temporary branch, so keep the `merge-<from>-into-<to>-<timestamp>` format.
 - **Work on a temporary branch is never overwritten.** Don't force-push it.
+- **Auto-merge is only enabled on new pull requests.** Somebody, or an agent,
+  may have disabled it to review a conflict resolution.
 - **The temporary branch starts at the checked-out commit**, not at `ref`. The
   two are the same for a `push` workflow.
 - **Remote refs are used** to find branches and commits, so the caller must
@@ -76,6 +82,12 @@ change merged into `main` reaches them immediately.
   the source commits unmerged, so they would be proposed again.
 - **Commit messages stay readable**: they name the two release branches, not the
   temporary branch.
+- **Conflict detection is informational.** If `git` can't tell, the run warns,
+  leaves `hasConflicts` unset and still creates the pull request.
+- **Conflict instructions are in two places** that need to agree: the pull
+  request description in `src/git.ts`, and the prompt in
+  `examples/resolve-conflicts.yml`. The automated prompt must not use the
+  description, which can be edited and contains commit subjects.
 
 ## Changing inputs or outputs
 
@@ -94,8 +106,9 @@ unchanged.
 ## Testing
 
 Tests live in `__tests__/` and mock `git.ts` and `@actions/core` with
-`jest.spyOn`. `src/git.ts` and the pull request flow in `src/main.ts` have
-little to no coverage, so check changes there with extra care.
+`jest.spyOn`. `__tests__/git.test.ts` mocks `@actions/exec` instead. Large parts
+of `src/git.ts` and the pull request flow in `src/main.ts` are not covered, so
+check changes there with extra care. No test runs the example workflows.
 
 `@actions/core` and `@actions/exec` are ESM-only. `jest.resolver.cjs` and the
 `ts-jest` settings in `package.json` let Jest load them in CommonJS mode, and
@@ -137,8 +150,11 @@ tags. `script/release` comes from the action template and only accepts
   lead to the following major version's stable branch. See the commented-out
   test case at the end of the data set in `__tests__/branch.test.ts`.
 - Invalid JSON in `ignoredBranches` fails the run with a raw parse error.
+- Conflicts are only checked when the pull request is created or updated, not
+  when the target branch moves afterwards.
 
-Open feature ideas are conflict resolution by an AI agent
-([#178](https://github.com/alcaeus/automatic-merge-up-action/issues/178)) and
-opening the whole chain of merge-ups at once as stacked pull requests
+The action leaves conflict resolution to agents outside of it
+([#178](https://github.com/alcaeus/automatic-merge-up-action/issues/178)). An
+open feature idea is opening the whole chain of merge-ups at once as stacked
+pull requests
 ([#181](https://github.com/alcaeus/automatic-merge-up-action/issues/181)).

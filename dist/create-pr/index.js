@@ -31596,7 +31596,7 @@ function error(message, properties = {}) {
  * @param properties optional properties to add to the annotation.
  */
 function warning(message, properties = {}) {
-    core_issueCommand('warning', core_toCommandProperties(properties), message instanceof Error ? message.toString() : message);
+    issueCommand('warning', toCommandProperties(properties), message instanceof Error ? message.toString() : message);
 }
 /**
  * Adds a notice issue
@@ -31741,7 +31741,7 @@ async function findMergeUpPullRequest(branchName, baseName) {
         '--limit',
         '1000',
         '--json',
-        'number,url,headRefName,isCrossRepository,autoMergeRequest'
+        'number,url,headRefName,isCrossRepository'
     ]);
     const pullRequests = JSON.parse(output.stdout);
     // The temporary branch name ends in the timestamp of its creation
@@ -31754,8 +31754,7 @@ async function findMergeUpPullRequest(branchName, baseName) {
     return (newest && {
         id: newest.number,
         url: newest.url,
-        branchName: newest.headRefName,
-        autoMergeEnabled: newest.autoMergeRequest !== null
+        branchName: newest.headRefName
     });
 }
 /**
@@ -31845,6 +31844,22 @@ ${formattedCommitList}
     git merge --strategy=ours ${branchName} -m "Ignore changes from ${branchName}"
 
   Then, push the temporary branch to update the pull request.
+</details>
+
+<details>
+  <summary><h2>Instructions for AI agents</h2></summary>
+
+Follow these steps when asked to resolve conflicts in this pull request.
+
+1. Check out the head branch of this pull request and run \`git fetch origin\`.
+2. Run \`git merge --no-ff origin/${baseName}\`. In a conflict, "ours" is ${branchName} and "theirs" is ${baseName}.
+3. Follow the repository's own instructions for merging up, for example in \`AGENTS.md\`, if there are any.
+4. Resolve each conflict hunk by hunk, keeping what both sides intended. Don't take a whole file from one side unless the other side's changes are obsolete.
+5. Stage the files by name, make sure no conflict markers are left, and commit the merge.
+6. Push without rebasing or force-pushing.
+7. Comment on this pull request to explain each resolution, and say what you are unsure about.
+
+Don't merge this pull request, and don't enable auto-merge.
 </details>`;
 }
 async function createPullRequest(branchName, baseName, labels = [], reviewer) {
@@ -31911,6 +31926,25 @@ async function hasNewCommits(branchName, baseName) {
     const escapedRegex = escapeRegex(`origin/${branchName}`);
     const regex = new RegExp(`${escapedRegex}$`, 'm');
     return !regex.test(output.stdout);
+}
+// Returns undefined if git can't tell whether the branches conflict
+async function git_hasConflicts(baseName, remoteBranchName) {
+    let head = 'HEAD';
+    if (remoteBranchName) {
+        const fetch = await getExecOutput('git', ['fetch', 'origin', remoteBranchName], { ignoreReturnCode: true });
+        if (fetch.exitCode !== 0) {
+            return undefined;
+        }
+        head = 'FETCH_HEAD';
+    }
+    // merge-tree merges without touching the working tree. It exits with 0 for a
+    // clean merge and with 1 for conflicts. It also exits with 1 for a ref that
+    // doesn't exist, but prints nothing in that case.
+    const output = await getExecOutput('git', ['merge-tree', '--write-tree', `origin/${baseName}`, head], { ignoreReturnCode: true });
+    if (output.exitCode > 1 || (output.exitCode === 1 && !output.stdout)) {
+        return undefined;
+    }
+    return output.exitCode === 1;
 }
 async function enableAutoMerge(pullRequestId, branchName, baseName) {
     await exec('gh', [
@@ -32130,7 +32164,6 @@ async function createMergeUpPullRequest() {
         }
         let pullRequest;
         let branchName;
-        let autoMergeEnabled = false;
         let replaced;
         let updated = false;
         if (existing) {
@@ -32146,7 +32179,6 @@ async function createMergeUpPullRequest() {
             await group('Update pull request', async () => await updatePullRequest(existing.id, currentBranch, nextBranchName, reviewer));
             pullRequest = existing;
             branchName = existing.branchName;
-            autoMergeEnabled = existing.autoMergeEnabled;
         }
         else {
             const result = await openPullRequest(inputs, nextBranchName, reviewer);
@@ -32156,22 +32188,36 @@ async function createMergeUpPullRequest() {
             ;
             ({ pullRequest, branchName } = result);
         }
+        // After creating a branch it is checked out. An updated branch may have a
+        // merge commit that only exists on the remote
+        const hasConflicts = await group('Check for conflicts', async () => git_hasConflicts(nextBranchName, updated ? branchName : undefined));
+        if (hasConflicts === undefined) {
+            warning(`Could not determine whether "${currentBranch}" conflicts with "${nextBranchName}"`);
+        }
         // Close the old pull request only once its replacement exists
         if (replaced) {
             const { id } = replaced;
             await group(`Close pull request #${id}`, async () => await closePullRequest(id, `Merging \`${currentBranch}\` into this branch results in conflicts. Replaced by ${pullRequest.url}. The branch is kept, so any work on it can be recovered.`));
         }
-        // Enable auto-merge if requested
-        if (inputs.enableAutoMerge && !autoMergeEnabled) {
+        // An updated pull request may have had auto-merge disabled on purpose, for
+        // example to review a conflict resolution
+        if (inputs.enableAutoMerge && !updated) {
             await group('Enable auto-merge', async () => enableAutoMerge(pullRequest.id, currentBranch, nextBranchName));
         }
         setOutput('pullRequestUrl', pullRequest.url);
         setOutput('branchName', branchName);
+        setOutput('targetBranch', nextBranchName);
+        if (hasConflicts !== undefined) {
+            setOutput('hasConflicts', hasConflicts);
+        }
         // Set summary
         summary
             .addRaw(`:rocket: ${updated ? 'Updated' : 'Created new'} merge-up pull request: `)
             .addLink(`#${pullRequest.id}`, pullRequest.url)
             .addEOL();
+        if (hasConflicts) {
+            summary.addRaw(':warning: The pull request has merge conflicts.', true);
+        }
     }
     catch (error) {
         // Fail the workflow run if an error occurs

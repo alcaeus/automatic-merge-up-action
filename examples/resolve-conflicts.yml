@@ -1,0 +1,138 @@
+# Resolves the conflicts of a merge-up pull request with Claude Code. It is
+# started by examples/merge-up-with-conflict-resolution.yml, and it has to be on
+# the default branch so that it can be started.
+name: Resolve merge-up conflicts
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull-request:
+        description: 'Number or URL of the merge-up pull request'
+        required: true
+
+# Updates of the pull request may start this again while it is still running
+concurrency:
+  group: resolve-conflicts-${{ inputs.pull-request }}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  resolve:
+    name: Resolve conflicts
+    runs-on: ubuntu-latest
+
+    env:
+      PR: ${{ inputs.pull-request }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # Keep the token away from the agent. It is set up again for pushing
+          persist-credentials: false
+
+      - name: Merge the target branch
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          HEAD_BRANCH="$(gh pr view "$PR" --json headRefName --jq .headRefName)"
+          BASE_BRANCH="$(gh pr view "$PR" --json baseRefName --jq .baseRefName)"
+          if [[ "$HEAD_BRANCH" != merge-*-into-"$BASE_BRANCH"-* ]]; then
+            echo "::error::$HEAD_BRANCH is not a merge-up branch"
+            exit 1
+          fi
+
+          SOURCE_BRANCH="${HEAD_BRANCH#merge-}"
+          SOURCE_BRANCH="${SOURCE_BRANCH%-into-"$BASE_BRANCH"-*}"
+          {
+            echo "head=$HEAD_BRANCH"
+            echo "base=$BASE_BRANCH"
+            echo "source=$SOURCE_BRANCH"
+          } >> "$GITHUB_OUTPUT"
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout "$HEAD_BRANCH"
+
+          if git merge --no-ff --no-commit "origin/$BASE_BRANCH"; then
+            echo 'conflicts=false' >> "$GITHUB_OUTPUT"
+          elif [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts"
+            echo 'conflicts=true' >> "$GITHUB_OUTPUT"
+          else
+            exit 1
+          fi
+
+      - name: Install Claude Code
+        if: steps.merge.outputs.conflicts == 'true'
+        run: npm install --global @anthropic-ai/claude-code
+
+      # This step has the API key, so the agent may only read, edit and stage
+      # files. CI on the pull request tests the result.
+      - name: Resolve conflicts
+        if: steps.merge.outputs.conflicts == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SOURCE_BRANCH: ${{ steps.merge.outputs.source }}
+          BASE_BRANCH: ${{ steps.merge.outputs.base }}
+        run: |
+          PROMPT="A merge of $BASE_BRANCH into a branch based on $SOURCE_BRANCH has
+          stopped with conflicts. In the conflicts, \"ours\" is $SOURCE_BRANCH and
+          \"theirs\" is $BASE_BRANCH. The merge commit will be part of $BASE_BRANCH.
+
+          Follow the repository's own instructions for merging up, for example in
+          AGENTS.md, if there are any. Resolve each conflict hunk by hunk, keeping
+          what both sides intended. Don't take a whole file from one side unless
+          the other side's changes are obsolete. Stage each file by name once it
+          is resolved. Don't commit or push.
+
+          Finish with a short summary in Markdown that explains each resolution
+          and says what you are unsure about."
+
+          claude --print "$PROMPT" \
+            --setting-sources user \
+            --strict-mcp-config \
+            --permission-mode acceptEdits \
+            --allowedTools 'Read,Edit,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git rm:*)' \
+            > "$RUNNER_TEMP/summary.md"
+
+      - name: Commit and push
+        if: steps.merge.outputs.conflicts == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ steps.merge.outputs.head }}
+          SOURCE_BRANCH: ${{ steps.merge.outputs.source }}
+          BASE_BRANCH: ${{ steps.merge.outputs.base }}
+        run: |
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo '::error::There are unresolved conflicts'
+            exit 1
+          fi
+          if xargs -d '\n' -a "$RUNNER_TEMP/conflicts" \
+            git --literal-pathspecs grep --cached -nE '^(<<<<<<<|>>>>>>>)( |$)' --; then
+            echo '::error::There are conflict markers left'
+            exit 1
+          fi
+
+          git commit -m "Resolve conflicts merging $SOURCE_BRANCH into $BASE_BRANCH"
+
+          # Don't merge a resolution that nobody has looked at
+          gh pr merge "$PR" --disable-auto || true
+
+          gh auth setup-git
+          git push origin "HEAD:$HEAD_BRANCH"
+          gh pr comment "$PR" --body-file "$RUNNER_TEMP/summary.md"
+
+      - name: Report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL:
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{
+            github.run_id }}
+        run: |
+          gh pr comment "$PR" --body "Could not resolve the conflicts automatically. See the [workflow run]($RUN_URL)."

@@ -62,6 +62,8 @@ such as `@1.1.0`.
 - Check out the repository with `fetch-depth: 0`, and keep the pushed commit
   checked out: the pull request's branch is created or updated from it.
 - Set the `GH_TOKEN` environment variable. See [Tokens](#tokens).
+- The `hasConflicts` [output](#outputs) needs Git 2.38 or later, which
+  GitHub-hosted runners have.
 
 ### Branch selection
 
@@ -105,7 +107,8 @@ When a pull request is updated:
 - Its description is replaced, including manual edits.
 - Its title and labels are left as they are.
 - With `assignApprover`, a review is also requested from the latest approver.
-- With `enableAutoMerge`, auto-merge is enabled again if it was turned off.
+- Auto-merge is left as it is, even with `enableAutoMerge`. It is only enabled
+  on new pull requests, so turning it off lasts.
 
 When a pull request is replaced, the old one receives a comment linking to the
 new one. Its temporary branch is kept, so you can take over any work from it,
@@ -182,6 +185,39 @@ for this.
 The action also adds commits to this branch when the source branch receives new
 ones (see [Existing pull requests](#existing-pull-requests)). Pull before you
 start, and again if your push is rejected.
+
+### Using an AI agent
+
+The description of the pull request contains instructions for AI agents. Give
+your agent the URL of the pull request and ask it to resolve the conflicts.
+Review the result before you merge it. If auto-merge is enabled and the target
+branch doesn't require a review, the pull request merges as soon as its checks
+pass.
+
+### Starting an agent automatically
+
+Use the `hasConflicts` output to start your own automation. The examples do this
+with Claude Code:
+
+- [examples/merge-up-with-conflict-resolution.yml](examples/merge-up-with-conflict-resolution.yml)
+  creates the pull request and starts the second workflow if there are
+  conflicts.
+- [examples/resolve-conflicts.yml](examples/resolve-conflicts.yml) merges the
+  target branch, lets the agent resolve the conflicts, pushes the result and
+  disables auto-merge, so that you can review it.
+
+The second workflow is started again after each update for as long as the pull
+request has conflicts.
+
+Copy both to `.github/workflows/`, name the first one as you like and keep the
+name of the second one. Add an `ANTHROPIC_API_KEY` secret.
+
+With the default `github.token`, the other workflows of the pull request don't
+run for the pushed resolution until somebody approves them. See
+[Tokens](#tokens).
+
+Don't use the description of the pull request as the prompt for an automated
+agent: it can be edited and contains commit subjects.
 
 ### Merge Base Branch
 
@@ -310,8 +346,12 @@ request.
 
 - `pullRequestUrl`: URL of the created or updated pull request.
 - `branchName`: name of the temporary branch of that pull request.
+- `targetBranch`: branch that the pull request merges into.
+- `hasConflicts`: `true` if the pull request had merge conflicts when it was
+  created or last updated, `false` otherwise. It is not set if Git can't tell.
+  Conflicts that appear later, when the target branch moves, are not reported.
 
-Neither output is set if no pull request was created or updated.
+No outputs are set if no pull request was created or updated.
 
 ## Determine next branch
 
