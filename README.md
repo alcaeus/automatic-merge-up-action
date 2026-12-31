@@ -297,7 +297,7 @@ request.
 - `branchName`: name of the temporary branch created for the pull request.
 - `targetBranch`: branch that the pull request merges into.
 - `hasConflicts`: `true` if the pull request had merge conflicts when it was
-  created, `false` otherwise. It is not set if git can't tell. Conflicts that
+  created, `false` otherwise. It is not set if Git can't tell. Conflicts that
   appear later, when the target branch moves, are not reported.
 
 No outputs are set if no pull request was created.
