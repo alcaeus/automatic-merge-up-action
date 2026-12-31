@@ -139,6 +139,14 @@ branch named `merge-v1.3-into-v1.4-<timestamp>`. If there are conflicts in this
 merge, you can resolve these conflicts in this branch. There are two approaches
 for this.
 
+### Using an AI agent
+
+The description of the pull request contains instructions for AI agents. Give
+your agent the URL of the pull request and ask it to resolve the conflicts.
+Review the result before you merge it. If auto-merge is enabled and the target
+branch doesn't require a review, the pull request merges as soon as its checks
+pass.
+
 ### Merge Base Branch
 
 In the example above, you can merge `v1.4` into this intermediate branch and
