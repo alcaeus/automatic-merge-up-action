@@ -31822,6 +31822,17 @@ async function hasNewCommits(branchName, baseName) {
     const regex = new RegExp(`${escapedRegex}$`, 'm');
     return !regex.test(output.stdout);
 }
+// Returns undefined if git can't tell whether the branches conflict
+async function hasConflicts(baseName) {
+    // merge-tree merges without touching the working tree. It exits with 0 for a
+    // clean merge and with 1 for conflicts. It also exits with 1 for a ref that
+    // doesn't exist, but prints nothing in that case.
+    const output = await git_exec.getExecOutput('git', ['merge-tree', '--write-tree', `origin/${baseName}`, 'HEAD'], { ignoreReturnCode: true });
+    if (output.exitCode > 1 || (output.exitCode === 1 && !output.stdout)) {
+        return undefined;
+    }
+    return output.exitCode === 1;
+}
 async function enableAutoMerge(pullRequestId, branchName, baseName) {
     await git_exec.exec('gh', [
         'pr',
@@ -32057,6 +32068,11 @@ async function createMergeUpPullRequest() {
             core.summary.addRaw(`:x: ${message}`, true);
             return;
         }
+        // The new branch is checked out, so this checks it against the target
+        const hasConflicts = await core.group('Check for conflicts', async () => git.hasConflicts(nextBranchName));
+        if (hasConflicts === undefined) {
+            core.warning(`Could not determine whether "${inputs.currentBranch}" conflicts with "${nextBranchName}"`);
+        }
         // Determine the reviewer (the approver of the merged pull request) if requested
         let reviewer;
         if (inputs.assignApprover) {
@@ -32087,11 +32103,18 @@ async function createMergeUpPullRequest() {
         }
         core.setOutput('pullRequestUrl', pullRequest.url);
         core.setOutput('branchName', newBranchName);
+        core.setOutput('targetBranch', nextBranchName);
+        if (hasConflicts !== undefined) {
+            core.setOutput('hasConflicts', hasConflicts);
+        }
         // Set summary
         core.summary
             .addRaw(':rocket: Created new merge-up pull request: ')
             .addLink(`#${pullRequest.id}`, pullRequest.url)
             .addEOL();
+        if (hasConflicts) {
+            core.summary.addRaw(':warning: The pull request has merge conflicts.', true);
+        }
     }
     catch (error) {
         // Fail the workflow run if an error occurs

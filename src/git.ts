@@ -165,6 +165,26 @@ export async function hasNewCommits(
   return !regex.test(output.stdout)
 }
 
+// Returns undefined if git can't tell whether the branches conflict
+export async function hasConflicts(
+  baseName: string
+): Promise<boolean | undefined> {
+  // merge-tree merges without touching the working tree. It exits with 0 for a
+  // clean merge and with 1 for conflicts. It also exits with 1 for a ref that
+  // doesn't exist, but prints nothing in that case.
+  const output: ExecOutput = await exec.getExecOutput(
+    'git',
+    ['merge-tree', '--write-tree', `origin/${baseName}`, 'HEAD'],
+    { ignoreReturnCode: true }
+  )
+
+  if (output.exitCode > 1 || (output.exitCode === 1 && !output.stdout)) {
+    return undefined
+  }
+
+  return output.exitCode === 1
+}
+
 export async function enableAutoMerge(
   pullRequestId: number,
   branchName: string,

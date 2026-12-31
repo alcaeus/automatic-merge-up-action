@@ -3,6 +3,52 @@ import * as git from '../src/git'
 import * as main from '../src/main'
 
 describe('main', () => {
+  describe('createMergeUpPullRequest', () => {
+    it.each([
+      { hasConflicts: true, expected: [['hasConflicts', true]] },
+      { hasConflicts: false, expected: [['hasConflicts', false]] },
+      { hasConflicts: undefined, expected: [] }
+    ])(
+      'sets the outputs when hasConflicts is $hasConflicts',
+      async ({ hasConflicts, expected }) => {
+        jest.spyOn(core, 'getInput').mockImplementation(name => {
+          switch (name) {
+            case 'ref':
+              return 'v1.3'
+            case 'branchNamePattern':
+              return 'v<major>.<minor>'
+            default:
+              return ''
+          }
+        })
+        jest.spyOn(core, 'getBooleanInput').mockReturnValue(false)
+        jest.spyOn(core, 'debug').mockImplementation()
+        jest.spyOn(core, 'warning').mockImplementation()
+        jest.spyOn(core, 'group').mockImplementation(async (_name, fn) => fn())
+        jest.spyOn(core.summary, 'write').mockResolvedValue(core.summary)
+        jest.spyOn(git, 'branchExists').mockResolvedValue(true)
+        jest.spyOn(git, 'hasNewCommits').mockResolvedValue(true)
+        jest.spyOn(git, 'createBranch').mockResolvedValue()
+        jest.spyOn(git, 'pushBranch').mockResolvedValue()
+        jest.spyOn(git, 'hasConflicts').mockResolvedValue(hasConflicts)
+        jest.spyOn(git, 'createPullRequest').mockResolvedValue({
+          id: 42,
+          url: 'https://github.com/owner/repo/pull/42'
+        })
+        const setOutputMock = jest.spyOn(core, 'setOutput').mockImplementation()
+
+        await main.createMergeUpPullRequest()
+
+        expect(setOutputMock.mock.calls).toEqual([
+          ['pullRequestUrl', 'https://github.com/owner/repo/pull/42'],
+          ['branchName', expect.stringMatching(/^merge-v1\.3-into-v1\.4-\d+$/)],
+          ['targetBranch', 'v1.4'],
+          ...expected
+        ])
+      }
+    )
+  })
+
   describe('getNextBranch', () => {
     const dataSet = [
       {

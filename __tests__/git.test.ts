@@ -15,6 +15,22 @@ const result = (stdout = '', exitCode = 0): exec.ExecOutput => ({
 })
 
 describe('git', () => {
+  describe('hasConflicts', () => {
+    it.each([
+      { exitCode: 0, stdout: 'tree\n', expected: false },
+      { exitCode: 1, stdout: 'tree\n', expected: true },
+      { exitCode: 1, stdout: '', expected: undefined },
+      { exitCode: 128, stdout: '', expected: undefined }
+    ])(
+      'returns $expected for exit code $exitCode and output "$stdout"',
+      async ({ exitCode, stdout, expected }) => {
+        getExecOutputMock.mockResolvedValue(result(stdout, exitCode))
+
+        await expect(git.hasConflicts('v1.4')).resolves.toBe(expected)
+      }
+    )
+  })
+
   describe('createPullRequest', () => {
     it('describes how an AI agent resolves conflicts', async () => {
       getExecOutputMock.mockImplementation(async command =>

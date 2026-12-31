@@ -52,6 +52,12 @@ outputs:
     description: 'The name of the generated branch'
   pullRequestUrl:
     description: 'URL of the generated pull request'
+  targetBranch:
+    description: 'The branch that the pull request merges into'
+  hasConflicts:
+    description:
+      'true if the pull request had merge conflicts when it was created, false
+      otherwise'
 
 runs:
   using: node24

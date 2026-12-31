@@ -31596,7 +31596,7 @@ function error(message, properties = {}) {
  * @param properties optional properties to add to the annotation.
  */
 function warning(message, properties = {}) {
-    core_issueCommand('warning', core_toCommandProperties(properties), message instanceof Error ? message.toString() : message);
+    issueCommand('warning', toCommandProperties(properties), message instanceof Error ? message.toString() : message);
 }
 /**
  * Adds a notice issue
@@ -31830,6 +31830,17 @@ async function hasNewCommits(branchName, baseName) {
     const regex = new RegExp(`${escapedRegex}$`, 'm');
     return !regex.test(output.stdout);
 }
+// Returns undefined if git can't tell whether the branches conflict
+async function git_hasConflicts(baseName) {
+    // merge-tree merges without touching the working tree. It exits with 0 for a
+    // clean merge and with 1 for conflicts. It also exits with 1 for a ref that
+    // doesn't exist, but prints nothing in that case.
+    const output = await getExecOutput('git', ['merge-tree', '--write-tree', `origin/${baseName}`, 'HEAD'], { ignoreReturnCode: true });
+    if (output.exitCode > 1 || (output.exitCode === 1 && !output.stdout)) {
+        return undefined;
+    }
+    return output.exitCode === 1;
+}
 async function enableAutoMerge(pullRequestId, branchName, baseName) {
     await exec('gh', [
         'pr',
@@ -32053,6 +32064,11 @@ async function createMergeUpPullRequest() {
             summary.addRaw(`:x: ${message}`, true);
             return;
         }
+        // The new branch is checked out, so this checks it against the target
+        const hasConflicts = await group('Check for conflicts', async () => git_hasConflicts(nextBranchName));
+        if (hasConflicts === undefined) {
+            warning(`Could not determine whether "${inputs.currentBranch}" conflicts with "${nextBranchName}"`);
+        }
         // Determine the reviewer (the approver of the merged pull request) if requested
         let reviewer;
         if (inputs.assignApprover) {
@@ -32083,11 +32099,18 @@ async function createMergeUpPullRequest() {
         }
         setOutput('pullRequestUrl', pullRequest.url);
         setOutput('branchName', newBranchName);
+        setOutput('targetBranch', nextBranchName);
+        if (hasConflicts !== undefined) {
+            setOutput('hasConflicts', hasConflicts);
+        }
         // Set summary
         summary
             .addRaw(':rocket: Created new merge-up pull request: ')
             .addLink(`#${pullRequest.id}`, pullRequest.url)
             .addEOL();
+        if (hasConflicts) {
+            summary.addRaw(':warning: The pull request has merge conflicts.', true);
+        }
     }
     catch (error) {
         // Fail the workflow run if an error occurs
