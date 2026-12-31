@@ -62,6 +62,8 @@ such as `@1.1.0`.
 - Check out the repository with `fetch-depth: 0`, and keep the pushed commit
   checked out: the pull request's branch is created from it.
 - Set the `GH_TOKEN` environment variable. See [Tokens](#tokens).
+- The `hasConflicts` [output](#outputs) needs Git 2.38 or later, which
+  GitHub-hosted runners have.
 
 ### Branch selection
 
