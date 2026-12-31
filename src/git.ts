@@ -65,6 +65,22 @@ ${formattedCommitList}
     git merge --strategy=ours ${branchName} -m "Ignore changes from ${branchName}"
 
   Then, push the temporary branch to update the pull request.
+</details>
+
+<details>
+  <summary><h2>Instructions for AI agents</h2></summary>
+
+Follow these steps when asked to resolve conflicts in this pull request.
+
+1. Check out the head branch of this pull request and run \`git fetch origin\`.
+2. Run \`git merge --no-ff origin/${baseName}\`. In a conflict, "ours" is ${branchName} and "theirs" is ${baseName}.
+3. Follow the repository's own instructions for merging up, for example in \`AGENTS.md\`, if there are any.
+4. Resolve each conflict hunk by hunk, keeping what both sides intended. Don't take a whole file from one side unless the other side's changes are obsolete.
+5. Stage the files by name, make sure no conflict markers are left, and commit the merge.
+6. Push without rebasing or force-pushing.
+7. Comment on this pull request to explain each resolution, and say what you are unsure about.
+
+Don't merge this pull request, and don't enable auto-merge.
 </details>`
 
   const options: ExecOptions = {
@@ -147,6 +163,26 @@ export async function hasNewCommits(
   const regex = new RegExp(`${escapedRegex}$`, 'm')
 
   return !regex.test(output.stdout)
+}
+
+// Returns undefined if git can't tell whether the branches conflict
+export async function hasConflicts(
+  baseName: string
+): Promise<boolean | undefined> {
+  // merge-tree merges without touching the working tree. It exits with 0 for a
+  // clean merge and with 1 for conflicts. It also exits with 1 for a ref that
+  // doesn't exist, but prints nothing in that case.
+  const output: ExecOutput = await exec.getExecOutput(
+    'git',
+    ['merge-tree', '--write-tree', `origin/${baseName}`, 'HEAD'],
+    { ignoreReturnCode: true }
+  )
+
+  if (output.exitCode > 1 || (output.exitCode === 1 && !output.stdout)) {
+    return undefined
+  }
+
+  return output.exitCode === 1
 }
 
 export async function enableAutoMerge(

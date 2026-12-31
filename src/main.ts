@@ -67,6 +67,16 @@ export async function createMergeUpPullRequest(): Promise<void> {
       return
     }
 
+    // The new branch is checked out, so this checks it against the target
+    const hasConflicts = await core.group('Check for conflicts', async () =>
+      git.hasConflicts(nextBranchName)
+    )
+    if (hasConflicts === undefined) {
+      core.warning(
+        `Could not determine whether "${inputs.currentBranch}" conflicts with "${nextBranchName}"`
+      )
+    }
+
     // Determine the reviewer (the approver of the merged pull request) if requested
     let reviewer: string | undefined
     if (inputs.assignApprover) {
@@ -116,12 +126,22 @@ export async function createMergeUpPullRequest(): Promise<void> {
 
     core.setOutput('pullRequestUrl', pullRequest.url)
     core.setOutput('branchName', newBranchName)
+    core.setOutput('targetBranch', nextBranchName)
+    if (hasConflicts !== undefined) {
+      core.setOutput('hasConflicts', hasConflicts)
+    }
 
     // Set summary
     core.summary
       .addRaw(':rocket: Created new merge-up pull request: ')
       .addLink(`#${pullRequest.id}`, pullRequest.url)
       .addEOL()
+    if (hasConflicts) {
+      core.summary.addRaw(
+        ':warning: The pull request has merge conflicts.',
+        true
+      )
+    }
   } catch (error) {
     // Fail the workflow run if an error occurs
     if (error instanceof Error) {

@@ -62,6 +62,8 @@ such as `@1.1.0`.
 - Check out the repository with `fetch-depth: 0`, and keep the pushed commit
   checked out: the pull request's branch is created from it.
 - Set the `GH_TOKEN` environment variable. See [Tokens](#tokens).
+- The `hasConflicts` [output](#outputs) needs Git 2.38 or later, which
+  GitHub-hosted runners have.
 
 ### Branch selection
 
@@ -138,6 +140,36 @@ request. For example, when merging `v1.3` into `v1.4`, the action will create a
 branch named `merge-v1.3-into-v1.4-<timestamp>`. If there are conflicts in this
 merge, you can resolve these conflicts in this branch. There are two approaches
 for this.
+
+### Using an AI agent
+
+The description of the pull request contains instructions for AI agents. Give
+your agent the URL of the pull request and ask it to resolve the conflicts.
+Review the result before you merge it. If auto-merge is enabled and the target
+branch doesn't require a review, the pull request merges as soon as its checks
+pass.
+
+### Starting an agent automatically
+
+Use the `hasConflicts` output to start your own automation. The examples do this
+with Claude Code:
+
+- [examples/merge-up-with-conflict-resolution.yml](examples/merge-up-with-conflict-resolution.yml)
+  creates the pull request and starts the second workflow if there are
+  conflicts.
+- [examples/resolve-conflicts.yml](examples/resolve-conflicts.yml) merges the
+  target branch, lets the agent resolve the conflicts, pushes the result and
+  disables auto-merge, so that you can review it.
+
+Copy both to `.github/workflows/`, name the first one as you like and keep the
+name of the second one. Add an `ANTHROPIC_API_KEY` secret.
+
+With the default `github.token`, the other workflows of the pull request don't
+run for the pushed resolution until somebody approves them. See
+[Tokens](#tokens).
+
+Don't use the description of the pull request as the prompt for an automated
+agent: it can be edited and contains commit subjects.
 
 ### Merge Base Branch
 
@@ -263,8 +295,12 @@ request.
 
 - `pullRequestUrl`: URL of the created pull request.
 - `branchName`: name of the temporary branch created for the pull request.
+- `targetBranch`: branch that the pull request merges into.
+- `hasConflicts`: `true` if the pull request had merge conflicts when it was
+  created, `false` otherwise. It is not set if Git can't tell. Conflicts that
+  appear later, when the target branch moves, are not reported.
 
-Neither output is set if no pull request was created.
+No outputs are set if no pull request was created.
 
 ## Determine next branch
 
