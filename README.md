@@ -90,11 +90,15 @@ The action keeps one merge-up pull request open for each pair of branches. When
 new commits are pushed and a pull request is already open, the action updates it
 instead of creating another one:
 
-| Temporary branch of the open pull request   | What the action does                                   |
-| ------------------------------------------- | ------------------------------------------------------ |
-| Has no other commits                        | Fast-forwards the branch                               |
-| Has other commits, such as a resolution     | Merges the new commits into it, keeping the work on it |
-| Has other commits, and that merge conflicts | Opens a new pull request, then closes the old one      |
+| Temporary branch                  | What the action does           |
+| --------------------------------- | ------------------------------ |
+| Has no other commits              | Fast-forwards the branch       |
+| Has other commits, no conflicts   | Merges the new commits into it |
+| Has other commits, with conflicts | Replaces the pull request      |
+
+Other commits, such as a conflict resolution, are kept by merging into the
+branch. To replace a pull request, the action opens a new one and then closes
+the old one.
 
 When a pull request is updated:
 
