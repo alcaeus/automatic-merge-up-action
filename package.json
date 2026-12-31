@@ -1,6 +1,6 @@
 {
   "name": "automatic-merge-up-action",
-  "description": "GitHub Actions TypeScript template",
+  "description": "Creates pull requests to merge release branches up",
   "version": "0.0.1",
   "author": "alcaeus",
   "private": true,
