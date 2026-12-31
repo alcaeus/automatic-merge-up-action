@@ -147,6 +147,28 @@ Review the result before you merge it. If auto-merge is enabled and the target
 branch doesn't require a review, the pull request merges as soon as its checks
 pass.
 
+### Starting an agent automatically
+
+Use the `hasConflicts` output to start your own automation. The examples do this
+with Claude Code:
+
+- [examples/merge-up-with-conflict-resolution.yml](examples/merge-up-with-conflict-resolution.yml)
+  creates the pull request and starts the second workflow if there are
+  conflicts.
+- [examples/resolve-conflicts.yml](examples/resolve-conflicts.yml) merges the
+  target branch, lets the agent resolve the conflicts, pushes the result and
+  disables auto-merge, so that you can review it.
+
+Copy both to `.github/workflows/`, name the first one as you like and keep the
+name of the second one. Add an `ANTHROPIC_API_KEY` secret.
+
+With the default `github.token`, the other workflows of the pull request don't
+run for the pushed resolution until somebody approves them. See
+[Tokens](#tokens).
+
+Don't use the description of the pull request as the prompt for an automated
+agent: it can be edited and contains commit subjects.
+
 ### Merge Base Branch
 
 In the example above, you can merge `v1.4` into this intermediate branch and
