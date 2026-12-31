@@ -51,7 +51,7 @@ to `img.shields.io`. The badge is only updated this way; CI does not do it.
 
 ## Behaviour to preserve
 
-Users run this on every push, mostly with `@main` as shown in the README, so a
+Users run this on every push, mostly with `@main` as shown in `README.md`, so a
 change merged into `main` reaches them immediately.
 
 - **Nothing to do is not a failure.** A ref that doesn't match the patterns, a
