@@ -66,6 +66,11 @@ change merged into `main` reaches them immediately.
   following number.
 - **The fallback branch is not checked** for existence or against
   `ignoredBranches`.
+- **One open pull request per branch pair.** It is found by the name of its
+  temporary branch, so keep the `merge-<from>-into-<to>-<timestamp>` format.
+- **Work on a temporary branch is never overwritten.** Don't force-push it.
+- **Auto-merge is only enabled on new pull requests.** Somebody, or an agent,
+  may have disabled it to review a conflict resolution.
 - **The temporary branch starts at the checked-out commit**, not at `ref`. The
   two are the same for a `push` workflow.
 - **Remote refs are used** to find branches and commits, so the caller must
@@ -141,15 +146,12 @@ tags. `script/release` comes from the action template and only accepts
 
 ## Known limitations
 
-- Each push opens a new pull request, even if one is already open for the same
-  branches
-  ([#10](https://github.com/alcaeus/automatic-merge-up-action/issues/10)).
 - Ignoring both the dev branch and the `.0` branch of a major version doesn't
   lead to the following major version's stable branch. See the commented-out
   test case at the end of the data set in `__tests__/branch.test.ts`.
 - Invalid JSON in `ignoredBranches` fails the run with a raw parse error.
-- Conflicts are only checked when the pull request is created, not when the
-  target branch moves afterwards.
+- Conflicts are only checked when the pull request is created or updated, not
+  when the target branch moves afterwards.
 
 The action leaves conflict resolution to agents outside of it
 ([#178](https://github.com/alcaeus/automatic-merge-up-action/issues/178)). An

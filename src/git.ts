@@ -14,6 +14,10 @@ export type PullRequestResult = {
   url: string
 }
 
+export type OpenPullRequest = PullRequestResult & {
+  branchName: string
+}
+
 export async function branchExists(branchName: string): Promise<boolean> {
   const output: ExecOutput = await exec.getExecOutput('git', [
     'branch',
@@ -33,18 +37,156 @@ export async function pushBranch(branchName: string): Promise<void> {
   await exec.getExecOutput('git', ['push', 'origin', branchName])
 }
 
-export async function createPullRequest(
+/**
+ * Finds the newest open merge-up pull request from branchName into baseName
+ */
+export async function findMergeUpPullRequest(
+  branchName: string,
+  baseName: string
+): Promise<OpenPullRequest | undefined> {
+  const output: ExecOutput = await exec.getExecOutput('gh', [
+    'pr',
+    'list',
+    '--state',
+    'open',
+    '--base',
+    baseName,
+    '--limit',
+    '1000',
+    '--json',
+    'number,url,headRefName,isCrossRepository'
+  ])
+
+  const pullRequests = JSON.parse(output.stdout) as {
+    number: number
+    url: string
+    headRefName: string
+    isCrossRepository: boolean
+  }[]
+
+  // The temporary branch name ends in the timestamp of its creation
+  const prefix = `merge-${branchName}-into-${baseName}-`
+  const headRegex = new RegExp(`^${escapeRegex(prefix)}[0-9]+$`)
+  const createdAt = (headRefName: string): number =>
+    Number(headRefName.slice(prefix.length))
+
+  const [newest] = pullRequests
+    .filter(pr => !pr.isCrossRepository && headRegex.test(pr.headRefName))
+    .sort((a, b) => createdAt(b.headRefName) - createdAt(a.headRefName))
+
+  return (
+    newest && {
+      id: newest.number,
+      url: newest.url,
+      branchName: newest.headRefName
+    }
+  )
+}
+
+/**
+ * Brings the checked-out commit into an existing remote branch. The branch is
+ * fast-forwarded if possible, and receives a merge commit otherwise.
+ *
+ * @returns false if the merge has conflicts
+ */
+export async function updateBranch(
+  branchName: string,
+  mergeMessage: string
+): Promise<boolean> {
+  // Without --force, Git rejects the push if the branch has other commits
+  const push: ExecOutput = await exec.getExecOutput(
+    'git',
+    ['push', 'origin', `HEAD:refs/heads/${branchName}`],
+    { ignoreReturnCode: true }
+  )
+  if (push.exitCode === 0) {
+    return true
+  }
+
+  const head: ExecOutput = await exec.getExecOutput('git', [
+    'rev-parse',
+    'HEAD'
+  ])
+  const merge: ExecOutput = await exec.getExecOutput(
+    'gh',
+    [
+      'api',
+      'repos/{owner}/{repo}/merges',
+      '-f',
+      `base=${branchName}`,
+      '-f',
+      `head=${head.stdout.trim()}`,
+      '-f',
+      `commit_message=${mergeMessage}`
+    ],
+    { ignoreReturnCode: true }
+  )
+  if (merge.exitCode === 0) {
+    return true
+  }
+  if (merge.stderr.includes('Merge conflict')) {
+    return false
+  }
+
+  throw new Error(
+    `Could not merge into branch "${branchName}": ${merge.stderr.trim()}`
+  )
+}
+
+export async function isPullRequestOpen(
+  pullRequestId: number
+): Promise<boolean> {
+  const output: ExecOutput = await exec.getExecOutput('gh', [
+    'pr',
+    'view',
+    pullRequestId.toString(),
+    '--json',
+    'state',
+    '--jq',
+    '.state'
+  ])
+
+  return output.stdout.trim() === 'OPEN'
+}
+
+export async function updatePullRequest(
+  pullRequestId: number,
   branchName: string,
   baseName: string,
-  labels: string[] = [],
   reviewer?: string
-): Promise<PullRequestResult> {
-  const title = `Merge ${branchName} into ${baseName}`
+): Promise<void> {
+  const args = ['pr', 'edit', pullRequestId.toString(), '--body-file', '-']
+  if (reviewer) {
+    args.push('--add-reviewer', reviewer)
+  }
+
+  await exec.getExecOutput('gh', args, {
+    input: Buffer.from(await buildPullRequestBody(branchName, baseName))
+  })
+}
+
+export async function closePullRequest(
+  pullRequestId: number,
+  comment: string
+): Promise<void> {
+  await exec.getExecOutput('gh', [
+    'pr',
+    'close',
+    pullRequestId.toString(),
+    '--comment',
+    comment
+  ])
+}
+
+async function buildPullRequestBody(
+  branchName: string,
+  baseName: string
+): Promise<string> {
   const formattedCommitList: string = formatCommits(
     await getCommitList(branchName, baseName)
   )
 
-  const bodyText = `
+  return `
 Merge new changes from ${branchName} into ${baseName}.
 
 <h2>Commits</h2>
@@ -82,6 +224,16 @@ Follow these steps when asked to resolve conflicts in this pull request.
 
 Don't merge this pull request, and don't enable auto-merge.
 </details>`
+}
+
+export async function createPullRequest(
+  branchName: string,
+  baseName: string,
+  labels: string[] = [],
+  reviewer?: string
+): Promise<PullRequestResult> {
+  const title = `Merge ${branchName} into ${baseName}`
+  const bodyText = await buildPullRequestBody(branchName, baseName)
 
   const options: ExecOptions = {
     input: Buffer.from(bodyText)
@@ -167,14 +319,28 @@ export async function hasNewCommits(
 
 // Returns undefined if git can't tell whether the branches conflict
 export async function hasConflicts(
-  baseName: string
+  baseName: string,
+  remoteBranchName?: string
 ): Promise<boolean | undefined> {
+  let head = 'HEAD'
+  if (remoteBranchName) {
+    const fetch: ExecOutput = await exec.getExecOutput(
+      'git',
+      ['fetch', 'origin', remoteBranchName],
+      { ignoreReturnCode: true }
+    )
+    if (fetch.exitCode !== 0) {
+      return undefined
+    }
+    head = 'FETCH_HEAD'
+  }
+
   // merge-tree merges without touching the working tree. It exits with 0 for a
   // clean merge and with 1 for conflicts. It also exits with 1 for a ref that
   // doesn't exist, but prints nothing in that case.
   const output: ExecOutput = await exec.getExecOutput(
     'git',
-    ['merge-tree', '--write-tree', `origin/${baseName}`, 'HEAD'],
+    ['merge-tree', '--write-tree', `origin/${baseName}`, head],
     { ignoreReturnCode: true }
   )
 

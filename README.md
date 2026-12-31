@@ -60,7 +60,7 @@ such as `@1.1.0`.
 ### Requirements
 
 - Check out the repository with `fetch-depth: 0`, and keep the pushed commit
-  checked out: the pull request's branch is created from it.
+  checked out: the pull request's branch is created or updated from it.
 - Set the `GH_TOKEN` environment variable. See [Tokens](#tokens).
 - The `hasConflicts` [output](#outputs) needs Git 2.38 or later, which
   GitHub-hosted runners have.
@@ -85,6 +85,49 @@ when no mergeable commits are found. Once the merge-up pull request has been
 merged, the action will repeat the process until no matching branch has been
 found. It can thus be used to efficiently merge changes up through several
 releases, ensuring branch protection rules and CI requirements are met.
+
+### Existing pull requests
+
+The action keeps one merge-up pull request open for each pair of branches. When
+new commits are pushed and a pull request is already open, the action updates it
+instead of creating another one:
+
+| Temporary branch                  | What the action does           |
+| --------------------------------- | ------------------------------ |
+| Has no other commits              | Fast-forwards the branch       |
+| Has other commits, no conflicts   | Merges the new commits into it |
+| Has other commits, with conflicts | Replaces the pull request      |
+
+Other commits, such as a conflict resolution, are kept by merging into the
+branch. To replace a pull request, the action opens a new one and then closes
+the old one.
+
+When a pull request is updated:
+
+- Its description is replaced, including manual edits.
+- Its title and labels are left as they are.
+- With `assignApprover`, a review is also requested from the latest approver.
+- Auto-merge is left as it is, even with `enableAutoMerge`. It is only enabled
+  on new pull requests, so turning it off lasts.
+- After re-running an older workflow run, the description can list fewer commits
+  than the pull request contains. The next push fixes it.
+
+When a pull request is replaced, the old one receives a comment linking to the
+new one. Its temporary branch is kept, so you can take over any work from it,
+such as by cherry-picking your commits onto the new branch.
+
+The action recognizes its pull requests by the target branch and the name of the
+temporary branch, `merge-<source>-into-<target>-<timestamp>`. Pull requests from
+forks are ignored. If several match, only the newest is updated. Once a pull
+request is merged or closed, the next push creates a new one.
+
+Two runs for the same branch must not overlap, or both may open a pull request.
+Use a `concurrency` group as shown in the sample workflow:
+
+```yml
+concurrency:
+  group: merge-up-${{ github.ref }}
+```
 
 ### Dev branches
 
@@ -124,8 +167,8 @@ approve pull requests" also has to be enabled.
 The default token has two limitations, which come from how GitHub treats
 [events triggered by `GITHUB_TOKEN`](https://docs.github.com/en/actions/concepts/security/github_token):
 
-- Workflows for the created pull request only run after somebody with write
-  access approves them.
+- Workflows for the pull request, both when it is created and when it is
+  updated, only run after somebody with write access approves them.
 - A merge performed by auto-merge that was enabled with this token does not
   start `push` workflows, so the next merge-up is not triggered.
 
@@ -140,6 +183,10 @@ request. For example, when merging `v1.3` into `v1.4`, the action will create a
 branch named `merge-v1.3-into-v1.4-<timestamp>`. If there are conflicts in this
 merge, you can resolve these conflicts in this branch. There are two approaches
 for this.
+
+The action also adds commits to this branch when the source branch receives new
+ones (see [Existing pull requests](#existing-pull-requests)). Pull before you
+start, and again if your push is rejected.
 
 ### Using an AI agent
 
@@ -160,6 +207,9 @@ with Claude Code:
 - [examples/resolve-conflicts.yml](examples/resolve-conflicts.yml) merges the
   target branch, lets the agent resolve the conflicts, pushes the result and
   disables auto-merge, so that you can review it.
+
+The second workflow is started again after each update for as long as the pull
+request has conflicts.
 
 Copy both to `.github/workflows/`, name the first one as you like and keep the
 name of the second one. Add an `ANTHROPIC_API_KEY` secret.
@@ -193,7 +243,9 @@ git merge --no-ff v1.3
 ```
 
 After resolving conflicts, conclude the merge and push commits. This will
-require force-pushing since the commit history of the branches will diverge.
+require force-pushing since the commit history of the branches will diverge. Use
+`git push --force-with-lease`, so that you don't overwrite commits the action
+added in the meantime.
 
 ### Ignoring changes
 
@@ -205,7 +257,8 @@ git reset --hard v1.4
 git merge --strategy=ours v1.3
 ```
 
-This also requires force-pushing.
+This also requires force-pushing. Later commits from `v1.3` are merged on top,
+so the changes you ignored stay ignored.
 
 Enable "Automatically delete head branches" in the repository settings if you
 want the intermediate branches to be removed once they are merged.
@@ -293,14 +346,14 @@ request.
 
 ## Outputs
 
-- `pullRequestUrl`: URL of the created pull request.
-- `branchName`: name of the temporary branch created for the pull request.
+- `pullRequestUrl`: URL of the created or updated pull request.
+- `branchName`: name of the temporary branch of that pull request.
 - `targetBranch`: branch that the pull request merges into.
 - `hasConflicts`: `true` if the pull request had merge conflicts when it was
-  created, `false` otherwise. It is not set if Git can't tell. Conflicts that
-  appear later, when the target branch moves, are not reported.
+  created or last updated, `false` otherwise. It is not set if Git can't tell.
+  Conflicts that appear later, when the target branch moves, are not reported.
 
-No outputs are set if no pull request was created.
+No outputs are set if no pull request was created or updated.
 
 ## Determine next branch
 

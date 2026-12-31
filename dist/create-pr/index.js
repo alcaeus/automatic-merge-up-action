@@ -31727,10 +31727,103 @@ async function createBranch(branchName) {
 async function pushBranch(branchName) {
     await getExecOutput('git', ['push', 'origin', branchName]);
 }
-async function createPullRequest(branchName, baseName, labels = [], reviewer) {
-    const title = `Merge ${branchName} into ${baseName}`;
+/**
+ * Finds the newest open merge-up pull request from branchName into baseName
+ */
+async function findMergeUpPullRequest(branchName, baseName) {
+    const output = await getExecOutput('gh', [
+        'pr',
+        'list',
+        '--state',
+        'open',
+        '--base',
+        baseName,
+        '--limit',
+        '1000',
+        '--json',
+        'number,url,headRefName,isCrossRepository'
+    ]);
+    const pullRequests = JSON.parse(output.stdout);
+    // The temporary branch name ends in the timestamp of its creation
+    const prefix = `merge-${branchName}-into-${baseName}-`;
+    const headRegex = new RegExp(`^${escapeRegex(prefix)}[0-9]+$`);
+    const createdAt = (headRefName) => Number(headRefName.slice(prefix.length));
+    const [newest] = pullRequests
+        .filter(pr => !pr.isCrossRepository && headRegex.test(pr.headRefName))
+        .sort((a, b) => createdAt(b.headRefName) - createdAt(a.headRefName));
+    return (newest && {
+        id: newest.number,
+        url: newest.url,
+        branchName: newest.headRefName
+    });
+}
+/**
+ * Brings the checked-out commit into an existing remote branch. The branch is
+ * fast-forwarded if possible, and receives a merge commit otherwise.
+ *
+ * @returns false if the merge has conflicts
+ */
+async function updateBranch(branchName, mergeMessage) {
+    // Without --force, Git rejects the push if the branch has other commits
+    const push = await getExecOutput('git', ['push', 'origin', `HEAD:refs/heads/${branchName}`], { ignoreReturnCode: true });
+    if (push.exitCode === 0) {
+        return true;
+    }
+    const head = await getExecOutput('git', [
+        'rev-parse',
+        'HEAD'
+    ]);
+    const merge = await getExecOutput('gh', [
+        'api',
+        'repos/{owner}/{repo}/merges',
+        '-f',
+        `base=${branchName}`,
+        '-f',
+        `head=${head.stdout.trim()}`,
+        '-f',
+        `commit_message=${mergeMessage}`
+    ], { ignoreReturnCode: true });
+    if (merge.exitCode === 0) {
+        return true;
+    }
+    if (merge.stderr.includes('Merge conflict')) {
+        return false;
+    }
+    throw new Error(`Could not merge into branch "${branchName}": ${merge.stderr.trim()}`);
+}
+async function isPullRequestOpen(pullRequestId) {
+    const output = await getExecOutput('gh', [
+        'pr',
+        'view',
+        pullRequestId.toString(),
+        '--json',
+        'state',
+        '--jq',
+        '.state'
+    ]);
+    return output.stdout.trim() === 'OPEN';
+}
+async function updatePullRequest(pullRequestId, branchName, baseName, reviewer) {
+    const args = ['pr', 'edit', pullRequestId.toString(), '--body-file', '-'];
+    if (reviewer) {
+        args.push('--add-reviewer', reviewer);
+    }
+    await getExecOutput('gh', args, {
+        input: Buffer.from(await buildPullRequestBody(branchName, baseName))
+    });
+}
+async function closePullRequest(pullRequestId, comment) {
+    await getExecOutput('gh', [
+        'pr',
+        'close',
+        pullRequestId.toString(),
+        '--comment',
+        comment
+    ]);
+}
+async function buildPullRequestBody(branchName, baseName) {
     const formattedCommitList = formatCommits(await getCommitList(branchName, baseName));
-    const bodyText = `
+    return `
 Merge new changes from ${branchName} into ${baseName}.
 
 <h2>Commits</h2>
@@ -31768,6 +31861,10 @@ Follow these steps when asked to resolve conflicts in this pull request.
 
 Don't merge this pull request, and don't enable auto-merge.
 </details>`;
+}
+async function createPullRequest(branchName, baseName, labels = [], reviewer) {
+    const title = `Merge ${branchName} into ${baseName}`;
+    const bodyText = await buildPullRequestBody(branchName, baseName);
     const options = {
         input: Buffer.from(bodyText)
     };
@@ -31831,11 +31928,19 @@ async function hasNewCommits(branchName, baseName) {
     return !regex.test(output.stdout);
 }
 // Returns undefined if git can't tell whether the branches conflict
-async function git_hasConflicts(baseName) {
+async function git_hasConflicts(baseName, remoteBranchName) {
+    let head = 'HEAD';
+    if (remoteBranchName) {
+        const fetch = await getExecOutput('git', ['fetch', 'origin', remoteBranchName], { ignoreReturnCode: true });
+        if (fetch.exitCode !== 0) {
+            return undefined;
+        }
+        head = 'FETCH_HEAD';
+    }
     // merge-tree merges without touching the working tree. It exits with 0 for a
     // clean merge and with 1 for conflicts. It also exits with 1 for a ref that
     // doesn't exist, but prints nothing in that case.
-    const output = await getExecOutput('git', ['merge-tree', '--write-tree', `origin/${baseName}`, 'HEAD'], { ignoreReturnCode: true });
+    const output = await getExecOutput('git', ['merge-tree', '--write-tree', `origin/${baseName}`, head], { ignoreReturnCode: true });
     if (output.exitCode > 1 || (output.exitCode === 1 && !output.stdout)) {
         return undefined;
     }
@@ -32038,37 +32143,8 @@ async function createMergeUpPullRequest() {
             summary.addRaw(`:no-entry: ${message}`, true);
             return;
         }
-        // Generate a new branch-name upmerge-branch: "merge-<current-branch>-into-<next-branch>-<unique-token>:
-        const newBranchName = `merge-${inputs.currentBranch}-into-${nextBranchName}-${Date.now()}`;
-        try {
-            await group('Create new branch', async () => await createBranch(newBranchName));
-        }
-        catch (error) {
-            let message = `Could not create new branch "${newBranchName}"`;
-            if (error instanceof Error) {
-                message += `: ${error.message}`;
-            }
-            setFailed(message);
-            summary.addRaw(`:x: ${message}`, true);
-            return;
-        }
-        try {
-            await group('Push branch', async () => pushBranch(newBranchName));
-        }
-        catch (error) {
-            let message = `Could not push new branch "${newBranchName}"`;
-            if (error instanceof Error) {
-                message += `: ${error.message}`;
-            }
-            setFailed(message);
-            summary.addRaw(`:x: ${message}`, true);
-            return;
-        }
-        // The new branch is checked out, so this checks it against the target
-        const hasConflicts = await group('Check for conflicts', async () => git_hasConflicts(nextBranchName));
-        if (hasConflicts === undefined) {
-            warning(`Could not determine whether "${inputs.currentBranch}" conflicts with "${nextBranchName}"`);
-        }
+        const { currentBranch } = inputs;
+        const existing = await group('Find open pull request', async () => await findMergeUpPullRequest(currentBranch, nextBranchName));
         // Determine the reviewer (the approver of the merged pull request) if requested
         let reviewer;
         if (inputs.assignApprover) {
@@ -32086,26 +32162,57 @@ async function createMergeUpPullRequest() {
                 info('No approver found for the merged pull request; creating the pull request without requesting a review');
             }
         }
-        const pullRequest = await group('Create pull request', async () => createPullRequest(inputs.currentBranch, nextBranchName, inputs.labels, reviewer));
-        if (!pullRequest) {
-            const message = 'Could not create new pull request';
-            setFailed(message);
-            summary.addRaw(`:x: ${message}`, true);
-            return;
+        let pullRequest;
+        let branchName;
+        let replaced;
+        let updated = false;
+        if (existing) {
+            const merged = await group(`Update branch of pull request #${existing.id}`, async () => await updateBranch(existing.branchName, `Merge ${currentBranch} into ${nextBranchName}`));
+            // The pull request may have been merged or closed in the meantime
+            const isOpen = await isPullRequestOpen(existing.id);
+            updated = merged && isOpen;
+            if (!merged && isOpen) {
+                replaced = existing;
+            }
         }
-        // Enable auto-merge if requested
-        if (inputs.enableAutoMerge) {
-            await group('Enable auto-merge', async () => enableAutoMerge(pullRequest.id, inputs.currentBranch, nextBranchName));
+        if (existing && updated) {
+            await group('Update pull request', async () => await updatePullRequest(existing.id, currentBranch, nextBranchName, reviewer));
+            pullRequest = existing;
+            branchName = existing.branchName;
+        }
+        else {
+            const result = await openPullRequest(inputs, nextBranchName, reviewer);
+            if (!result) {
+                return;
+            }
+            ;
+            ({ pullRequest, branchName } = result);
+        }
+        // After creating a branch it is checked out. An updated branch may have a
+        // merge commit that only exists on the remote
+        const hasConflicts = await group('Check for conflicts', async () => git_hasConflicts(nextBranchName, updated ? branchName : undefined));
+        if (hasConflicts === undefined) {
+            warning(`Could not determine whether "${currentBranch}" conflicts with "${nextBranchName}"`);
+        }
+        // Close the old pull request only once its replacement exists
+        if (replaced) {
+            const { id } = replaced;
+            await group(`Close pull request #${id}`, async () => await closePullRequest(id, `Merging \`${currentBranch}\` into this branch results in conflicts. Replaced by ${pullRequest.url}. The branch is kept, so any work on it can be recovered.`));
+        }
+        // An updated pull request may have had auto-merge disabled on purpose, for
+        // example to review a conflict resolution
+        if (inputs.enableAutoMerge && !updated) {
+            await group('Enable auto-merge', async () => enableAutoMerge(pullRequest.id, currentBranch, nextBranchName));
         }
         setOutput('pullRequestUrl', pullRequest.url);
-        setOutput('branchName', newBranchName);
+        setOutput('branchName', branchName);
         setOutput('targetBranch', nextBranchName);
         if (hasConflicts !== undefined) {
             setOutput('hasConflicts', hasConflicts);
         }
         // Set summary
         summary
-            .addRaw(':rocket: Created new merge-up pull request: ')
+            .addRaw(`:rocket: ${updated ? 'Updated' : 'Created new'} merge-up pull request: `)
             .addLink(`#${pullRequest.id}`, pullRequest.url)
             .addEOL();
         if (hasConflicts) {
@@ -32125,6 +32232,42 @@ async function createMergeUpPullRequest() {
     catch (_) {
         // Ignore errors when writing summary
     }
+}
+async function openPullRequest(inputs, nextBranchName, reviewer) {
+    // Generate a new branch-name upmerge-branch: "merge-<current-branch>-into-<next-branch>-<unique-token>:
+    const newBranchName = `merge-${inputs.currentBranch}-into-${nextBranchName}-${Date.now()}`;
+    try {
+        await group('Create new branch', async () => await createBranch(newBranchName));
+    }
+    catch (error) {
+        let message = `Could not create new branch "${newBranchName}"`;
+        if (error instanceof Error) {
+            message += `: ${error.message}`;
+        }
+        setFailed(message);
+        summary.addRaw(`:x: ${message}`, true);
+        return;
+    }
+    try {
+        await group('Push branch', async () => pushBranch(newBranchName));
+    }
+    catch (error) {
+        let message = `Could not push new branch "${newBranchName}"`;
+        if (error instanceof Error) {
+            message += `: ${error.message}`;
+        }
+        setFailed(message);
+        summary.addRaw(`:x: ${message}`, true);
+        return;
+    }
+    const pullRequest = await group('Create pull request', async () => createPullRequest(inputs.currentBranch, nextBranchName, inputs.labels, reviewer));
+    if (!pullRequest) {
+        const message = 'Could not create new pull request';
+        setFailed(message);
+        summary.addRaw(`:x: ${message}`, true);
+        return;
+    }
+    return { pullRequest, branchName: newBranchName };
 }
 async function getNextBranch() {
     const inputs = main_Inputs.fromActionsInput(false);

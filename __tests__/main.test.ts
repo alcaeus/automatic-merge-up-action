@@ -28,6 +28,7 @@ describe('main', () => {
         jest.spyOn(core.summary, 'write').mockResolvedValue(core.summary)
         jest.spyOn(git, 'branchExists').mockResolvedValue(true)
         jest.spyOn(git, 'hasNewCommits').mockResolvedValue(true)
+        jest.spyOn(git, 'findMergeUpPullRequest').mockResolvedValue(undefined)
         jest.spyOn(git, 'createBranch').mockResolvedValue()
         jest.spyOn(git, 'pushBranch').mockResolvedValue()
         jest.spyOn(git, 'hasConflicts').mockResolvedValue(hasConflicts)

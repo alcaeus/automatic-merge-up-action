@@ -10,6 +10,10 @@ on:
         description: 'Number or URL of the merge-up pull request'
         required: true
 
+# Updates of the pull request may start this again while it is still running
+concurrency:
+  group: resolve-conflicts-${{ inputs.pull-request }}
+
 permissions:
   contents: write
   pull-requests: write
