@@ -1,9 +1,9 @@
 # Automated Merge Up Action
 
-[![GitHub Super-Linter](https://github.com/actions/typescript-action/actions/workflows/linter.yml/badge.svg)](https://github.com/super-linter/super-linter)
-![CI](https://github.com/actions/typescript-action/actions/workflows/ci.yml/badge.svg)
-[![Check dist/](https://github.com/actions/typescript-action/actions/workflows/check-dist.yml/badge.svg)](https://github.com/actions/typescript-action/actions/workflows/check-dist.yml)
-[![CodeQL](https://github.com/actions/typescript-action/actions/workflows/codeql-analysis.yml/badge.svg)](https://github.com/actions/typescript-action/actions/workflows/codeql-analysis.yml)
+[![Lint Codebase](https://github.com/alcaeus/automatic-merge-up-action/actions/workflows/linter.yml/badge.svg)](https://github.com/alcaeus/automatic-merge-up-action/actions/workflows/linter.yml)
+[![CI](https://github.com/alcaeus/automatic-merge-up-action/actions/workflows/ci.yml/badge.svg)](https://github.com/alcaeus/automatic-merge-up-action/actions/workflows/ci.yml)
+[![Check dist/](https://github.com/alcaeus/automatic-merge-up-action/actions/workflows/check-dist.yml/badge.svg)](https://github.com/alcaeus/automatic-merge-up-action/actions/workflows/check-dist.yml)
+[![CodeQL](https://github.com/alcaeus/automatic-merge-up-action/actions/workflows/codeql-analysis.yml/badge.svg)](https://github.com/alcaeus/automatic-merge-up-action/actions/workflows/codeql-analysis.yml)
 [![Coverage](./badges/coverage.svg)](./badges/coverage.svg)
 
 This action creates a pull request to merge commits from one branch into
@@ -12,9 +12,58 @@ up-to-date.
 
 ## Usage
 
-A sample workflow is included in the examples directory. The workflow acts on
-every push to matching branches and uses this action to create a pull request up
-to the next branch.
+The following workflow acts on every push to a versioned branch and creates a
+pull request up to the next branch. It is also available as
+[examples/merge-up.yml](examples/merge-up.yml).
+
+```yaml
+name: Merge up
+
+on:
+  push:
+    branches:
+      # Keep this in sync with branchNamePattern
+      - v*.*
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  # The action uses the GitHub CLI, which reads its token from this variable
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  merge-up:
+    name: Create merge up pull request
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Fetch all branches and their history, not just the pushed commit
+          fetch-depth: 0
+
+      - name: Create pull request
+        uses: alcaeus/automatic-merge-up-action@main
+        with:
+          ref: ${{ github.ref_name }}
+          branchNamePattern: 'v<major>.<minor>'
+          fallbackBranch: 'main'
+```
+
+`@main` always runs the latest version. To pin a version, use a
+[release](https://github.com/alcaeus/automatic-merge-up-action/releases) tag,
+such as `@1.1.0`.
+
+### Requirements
+
+- Check out the repository with `fetch-depth: 0`, and keep the pushed commit
+  checked out: the pull request's branch is created from it.
+- Set the `GH_TOKEN` environment variable. See [Tokens](#tokens).
+
+### Branch selection
 
 The branch selection algorithm will target the branch for the next SemVer
 release with its pull request. For example, assuming a commit was pushed to
@@ -24,12 +73,16 @@ release with its pull request. For example, assuming a commit was pushed to
 - `v2.0`
 - The configured fallback branch (if set)
 
-If no matching branch is found, the action exits without creating a pull
-request. The same applies when no mergeable commits are found. Once the merge-up
-pull request has been merged, the action will repeat the process until no
-matching branch has been found. It can thus be used to efficiently merge changes
-up through several releases, ensuring branch protection rules and CI
-requirements are met.
+Only the immediately following version of each kind is considered. If `v1.4`
+does not exist but `v1.5` does, `v1.5` is not found unless `v1.4` is listed in
+[`ignoredBranches`](#ignoredbranches-optional).
+
+If no matching branch is found, or if the pushed branch does not match the
+pattern, the action succeeds without creating a pull request. The same applies
+when no mergeable commits are found. Once the merge-up pull request has been
+merged, the action will repeat the process until no matching branch has been
+found. It can thus be used to efficiently merge changes up through several
+releases, ensuring branch protection rules and CI requirements are met.
 
 ### Dev branches
 
@@ -53,11 +106,9 @@ branches for the next major version are considered:
 - `v2.x`
 - The configured fallback branch (if set)
 
-### Default token
+### Tokens
 
-If you have no GitHub Actions workflows that are run when a new pull request is
-pushed, you can rely on the default token as long as you specify additional
-permissions for it:
+You can use the default `github.token` if you grant it these permissions:
 
 ```yml
 permissions:
@@ -65,18 +116,28 @@ permissions:
   pull-requests: write
 ```
 
-If you need to run actions on newly created pull request, create a custom token
-with the `repo` scope and use it instead of the default `github.token`. Note
-that you also need to pass a token to the checkout action to ensure credentials
-are set in the Git repository to allow you to push a new branch.
+The repository or organization setting "Allow GitHub Actions to create and
+approve pull requests" also has to be enabled.
+
+The default token has two limitations, which come from how GitHub treats
+[events triggered by `GITHUB_TOKEN`](https://docs.github.com/en/actions/concepts/security/github_token):
+
+- Workflows for the created pull request only run after somebody with write
+  access approves them.
+- A merge performed by auto-merge that was enabled with this token does not
+  start `push` workflows, so the next merge-up is not triggered.
+
+To avoid both, create a custom token with the `repo` scope (or use a GitHub App
+installation token) and use it for `GH_TOKEN`. Also pass it to the `token` input
+of the checkout action, so that the new branch is pushed with it.
 
 ## Resolving Conflicts
 
 The action creates an intermediate branch as head reference for the pull
 request. For example, when merging `v1.3` into `v1.4`, the action will create a
-branch named `merge-v1.3-into-v1.4-<token>`. If there are conflicts in this
+branch named `merge-v1.3-into-v1.4-<timestamp>`. If there are conflicts in this
 merge, you can resolve these conflicts in this branch. There are two approaches
-for this:
+for this.
 
 ### Merge Base Branch
 
@@ -99,8 +160,23 @@ git reset --hard v1.4
 git merge --no-ff v1.3
 ```
 
-After resolving commits, conclude the merge and push commits. This will require
-force-pushing since the commit history of the branches will diverge.
+After resolving conflicts, conclude the merge and push commits. This will
+require force-pushing since the commit history of the branches will diverge.
+
+### Ignoring changes
+
+Some changes should not be carried over to the newer branch. To record them as
+merged without applying them, use the `ours` merge strategy:
+
+```shell
+git reset --hard v1.4
+git merge --strategy=ours v1.3
+```
+
+This also requires force-pushing.
+
+Enable "Automatically delete head branches" in the repository settings if you
+want the intermediate branches to be removed once they are merged.
 
 ## Configuration
 
@@ -140,15 +216,34 @@ If your branch naming pattern involves a non-versioned branch for the upcoming
 version (e.g. `main`), the `fallbackBranch` option can be used to specify this
 branch name. If no versioned branch was found, the pull request will target this
 fallback branch instead. The "Branch Selection" chapter above explains the order
-of operations.
+of operations. The fallback branch has to exist: unlike the versioned branches,
+it is not checked before use.
+
+### ignoredBranches (optional)
+
+A JSON list of branches that are never used as a merge target, such as versions
+that are no longer maintained. Defaults to `[]`.
+
+```yaml
+ignoredBranches: '["v1.4", "v1.x"]'
+```
+
+When a versioned branch is ignored, the following version is considered instead:
+with `v1.4` ignored, a push to `v1.3` looks for `v1.5`. The fallback branch is
+not affected by this list.
+
+Ignoring both `v2.0` and `v2.x` does not make the action look for `v3.0`.
 
 ### enableAutoMerge (optional)
 
-When this option is enabled (using a truish value), the resulting PR will have
-auto-merge enabled. Note that in order for this to work, the auto-merge
-functionality has to be enabled on the repository, and the "merge" merge
-strategy has to be available. Automatic merges are always done using the "merge"
-strategy.
+Set to `true` to enable auto-merge on the resulting pull request. Accepted
+values are `true` and `false` (also capitalized or in upper case); anything else
+fails the run. The default is `false`.
+
+The repository has to allow auto-merge and merge commits. Automatic merges are
+always done using the "merge" strategy. If the target branch has no requirements
+that block merging, GitHub CLI merges the pull request right away. If enabling
+auto-merge fails, the run fails, but the pull request remains open.
 
 ### labels (optional)
 
@@ -158,9 +253,18 @@ repository. By default, no labels are added.
 
 ### assignApprover (optional)
 
-When this option is enabled (using a truish value), a review is requested on the
-created pull request from the user who approved the pull request that was just
-merged into the source branch.
+Set to `true` to request a review on the created pull request from the user who
+approved the pull request that was just merged into the source branch. It
+accepts the same values as `enableAutoMerge`. If no approval is found, for
+example after a direct push, the pull request is created without a review
+request.
+
+## Outputs
+
+- `pullRequestUrl`: URL of the created pull request.
+- `branchName`: name of the temporary branch created for the pull request.
+
+Neither output is set if no pull request was created.
 
 ## Determine next branch
 
@@ -178,10 +282,16 @@ you want to run your own logic for handling merges.
     fallbackBranch: 'master'
 ```
 
-The action takes the same inputs as the default create-pr action, except for the
-`enableAutoMerge` input which doesn't exist. The action sets two outputs:
+This action takes the `ref`, `branchNamePattern`, `devBranchNamePattern`,
+`fallbackBranch` and `ignoredBranches` inputs described above. It needs a
+checkout with `fetch-depth: 0`, but no token. It sets two outputs:
 
-- `hasNextBranch`: this bool output is `true` if the branch detection logic
-  found a branch to merge up to, `false` otherwise.
-- `branchName`: this is the name of the next branch in the merge chain. If no
-  next branch was found (i.e. `hasNextBranch` is `false`), this value is `null`.
+- `hasNextBranch`: `true` if the branch detection logic found a branch to merge
+  up to, `false` otherwise.
+- `branchName`: the name of the next branch in the merge chain. It is empty if
+  `hasNextBranch` is `false`.
+
+## Contributing
+
+See [AGENTS.md](AGENTS.md) for how the project is laid out, built, tested and
+released.

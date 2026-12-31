@@ -28,7 +28,7 @@ inputs:
       'A branch to fall back on if no next branch matching the pattern was found'
     required: false
   enableAutoMerge:
-    description: 'If non-empty, enables auto-merge on the pull request'
+    description: 'Set to true to enable auto-merge on the pull request'
     required: false
     default: 'false'
   ignoredBranches:
@@ -42,7 +42,7 @@ inputs:
     default: ''
   assignApprover:
     description:
-      'If non-empty, requests a review on the created pull request from the user
+      'Set to true to request a review on the created pull request from the user
       who approved the pull request that was just merged into the source branch'
     required: false
     default: 'false'
