@@ -109,6 +109,8 @@ When a pull request is updated:
 - With `assignApprover`, a review is also requested from the latest approver.
 - Auto-merge is left as it is, even with `enableAutoMerge`. It is only enabled
   on new pull requests, so turning it off lasts.
+- After re-running an older workflow run, the description can list fewer commits
+  than the pull request contains. The next push fixes it.
 
 When a pull request is replaced, the old one receives a comment linking to the
 new one. Its temporary branch is kept, so you can take over any work from it,
